@@ -31,7 +31,8 @@ jobs:
           curl -fsSLO "$B/$F"
           curl -fsSLO "$B/$F.sha256sum"
           curl -fsSLO "$B/$F.minisig"
-          sha256sum -c "$F.sha256sum"
+          # The .sha256sum file names the binary without the platform part, so compare the hash itself.
+          echo "$(cut -d' ' -f1 "$F.sha256sum")  $F" | sha256sum -c -
           sudo apt-get update -qq && sudo apt-get install -y -qq minisign
           minisign -Vm "$F" -P RWTx5Zr1tiHQLwG9keckT0c45M3AGeHD6IvimQHpyRywVWGbP1aVSGav
           cp "$F" minio && chmod +x minio
