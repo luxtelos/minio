@@ -1,0 +1,87 @@
+name: build-minio-server
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/minio-server, main]
+    paths:
+      - server/**
+      - .github/workflows/build-minio-server.yml
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  MINIO_RELEASE: RELEASE.2025-09-07T16-13-09Z
+  IMAGE: ghcr.io/luxtelos/minio-server
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download MinIO's signed release binary and verify it
+        working-directory: server
+        run: |
+          set -euo pipefail
+          B="https://github.com/minio/minio/releases/download/${MINIO_RELEASE}"
+          F="minio.linux-amd64.${MINIO_RELEASE}"
+          curl -fsSLO "$B/$F"
+          curl -fsSLO "$B/$F.sha256sum"
+          curl -fsSLO "$B/$F.minisig"
+          sha256sum -c "$F.sha256sum"
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          minisign -Vm "$F" -P RWTx5Zr1tiHQLwG9keckT0c45M3AGeHD6IvimQHpyRywVWGbP1aVSGav
+          cp "$F" minio && chmod +x minio
+          ./minio --version
+
+      - name: Keep our own copy of the binary as a release on this repo
+        working-directory: server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          F="minio.linux-amd64.${MINIO_RELEASE}"
+          TAG="minio-server-${MINIO_RELEASE}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" \
+              --notes "Copy of MinIO's signed release binary (AGPL-3.0), kept because docker.io/minio/minio was removed. Verified by sha256 and minisign in the build-minio-server workflow." \
+              "$F" "$F.sha256sum" "$F.minisig"
+          fi
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the image
+        working-directory: server
+        run: |
+          docker build --build-arg MINIO_RELEASE="$MINIO_RELEASE" \
+            --label org.opencontainers.image.source=https://github.com/luxtelos/minio \
+            -t "$IMAGE:$MINIO_RELEASE" -t "$IMAGE:latest" .
+
+      - name: Smoke test the image the way Render runs it
+        run: |
+          set -euo pipefail
+          docker run -d --name t -p 9000:9000 \
+            -e HOST=0.0.0.0 -e PORT=9000 -e CONSOLE_PORT=9090 \
+            -e MINIO_ROOT_USER=smoke -e MINIO_ROOT_PASSWORD=smoketest123 \
+            "$IMAGE:$MINIO_RELEASE" minio server /data --address 0.0.0.0:9000 --console-address 0.0.0.0:9090
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          docker logs t | head -20
+          docker stop t
+          [ "$ok" = "1" ]
+
+      - name: Push the image
+        run: |
+          docker push "$IMAGE:$MINIO_RELEASE"
+          docker push "$IMAGE:latest"
+          docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$MINIO_RELEASE"
