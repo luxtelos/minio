@@ -4,8 +4,20 @@ services:
   healthCheckPath: /minio/health/live
   runtime: image
   image:
-    # Temporary stabilization pin. Upgrade separately after testing persistent-disk ownership.
-    url: docker.io/minio/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
+    # Our own build of MinIO RELEASE.2025-09-07T16-13-09Z from MinIO's signed release
+    # binary (repo luxtelos/minio-custom-server). The previous Docker Hub pin
+    # docker.io/minio/minio@sha256:a1a8bd4a... no longer exists: MinIO Inc. removed the
+    # open-source server image from Docker Hub (2026-12-10 outage, 09:10Z-13:16Z).
+    # Tag form so Render can resolve it. Digests of this tag for the record:
+    #   GHCR index digest:          sha256:140396c18899babda62f2e65e30215aae2000a118c594394de88742159ba2992
+    #   Render-resolved manifest:   sha256:a915800a168c4d52e07a14ac5cabec77a366d7f993eba6051dce7e76c332bbff
+    url: ghcr.io/luxtelos/minio-custom-server:RELEASE.2025-09-07T16-13-09Z
+    # The GHCR package is private; Render pulls it through the workspace registry
+    # credential of this name (Workspace Settings -> Container Registry Credentials).
+    # Syntax per https://render.com/docs/blueprint-spec#image ("Pulling a prebuilt image").
+    creds:
+      fromRegistryCreds:
+        name: github-n8n-render-pat
   dockerCommand: minio server /data --address $HOST:$PORT --console-address $HOST:$CONSOLE_PORT
   autoDeploy: false
   disk:
